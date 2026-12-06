@@ -1,0 +1,268 @@
+html, body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #05070e;
+      color: #f1f5f9;
+      user-select: none;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: geometricPrecision;
+    }
+    /* Press Start 2P 폰트에 bold가 적용되면 숫자가 이중으로 겹쳐 보이는 문제를 해결하여 선명한 산세리프/모노 폰트로 통일 */
+    .pixel-font {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      font-variant-numeric: tabular-nums;
+    }
+    canvas.pixel-canvas {
+      image-rendering: auto;
+    }
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #090d16;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 3px;
+    }
+
+    @supports (height: 100dvh) {
+      html, body {
+        height: 100dvh !important;
+        max-height: 100dvh !important;
+      }
+    }
+
+    /* 모바일 세로 모드 전용 고정 (가로 회전 시 안내 표시, 가로 모드 버튼 없음) */
+    #mobileRotateGuard {
+      display: none;
+    }
+    @media (max-height: 540px) and (orientation: landscape) and (pointer: coarse) {
+      #mobileRotateGuard {
+        display: flex !important;
+      }
+    }
+
+    /* 모바일 세로 모드(<1024px) 전용: 스크롤 없이 1화면에 HUD + 큼직한 캔버스 + 좌(조이스틱)/우(스킬패드) 완벽 배치 */
+    @media (max-width: 1023px) {
+      #mobileMainPlayRow button,
+      #virtualJoystickPad,
+      #btnUseWarpScrollHud {
+        touch-action: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      header {
+        height: 2.6rem !important;
+        padding-left: 0.5rem !important;
+        padding-right: 0.5rem !important;
+        overflow-x: auto !important;
+        overflow-y: hidden !important;
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-x !important;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+      }
+      header::-webkit-scrollbar {
+        display: none;
+      }
+      header, header * {
+        touch-action: pan-x !important;
+        -webkit-tap-highlight-color: transparent;
+      }
+      main {
+        padding: 0.25rem !important;
+        padding-bottom: max(0.25rem, env(safe-area-inset-bottom, 0px)) !important;
+        flex: 1 1 0% !important;
+        min-height: 0 !important;
+      }
+      /* 시작/상태창: 어떤 모바일 브라우저(크롬·인앱)에서도 하단 잘림 없이 끝까지 스크롤 가능 */
+      #viewStart {
+        flex: 1 1 0% !important;
+        min-height: 0 !important;
+        max-height: 100% !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-y !important;
+        padding: 0.75rem !important;
+        padding-bottom: 1.5rem !important;
+      }
+      #viewStart * {
+        touch-action: pan-y;
+      }
+      #viewGame {
+        flex: 1 1 0% !important;
+        min-height: 0 !important;
+        overflow: hidden !important;
+        gap: 0.25rem !important;
+        padding-bottom: 0 !important;
+      }
+      /* 상단 인게임 HUD 초슬림 2줄 압축 */
+      #gameTopHudBar {
+        padding: 0.25rem 0.45rem !important;
+        gap: 0.18rem !important;
+      }
+      #hudClassBadge {
+        height: 2.1rem !important;
+        min-width: 52px !important;
+        padding: 0.1rem 0.3rem !important;
+      }
+      #gameTopHudStatsRow {
+        padding-top: 0.15rem !important;
+        gap: 0.2rem !important;
+        font-size: 10px !important;
+      }
+      #btnUseWarpScrollHud {
+        padding: 0.14rem 0.4rem !important;
+        font-size: 10px !important;
+      }
+      /* 메인 플레이 영역: 위=캔버스(폭 100%), 아래=좌(조이스틱) + 우(스킬 2x3 패드) 크롬/인앱 하단 잘림 원천 차단 */
+      #mobileMainPlayRow {
+        display: grid !important;
+        grid-template-columns: 37% 1fr !important;
+        grid-template-rows: auto minmax(0, 1fr) !important;
+        flex: 1 1 0% !important;
+        min-height: 0 !important;
+        gap: 0.28rem !important;
+        overflow: hidden !important;
+      }
+      #mobileLeftCanvasCol {
+        display: contents !important;
+      }
+      #canvasContainer {
+        grid-column: 1 / -1 !important;
+        grid-row: 1 !important;
+        width: 100% !important;
+        aspect-ratio: 3 / 2 !important;
+        min-height: 175px !important;
+        max-height: 41dvh !important;
+      }
+      #mobileRightPadCol {
+        grid-column: 1 !important;
+        grid-row: 2 !important;
+        padding: 0.25rem !important;
+        gap: 0.2rem !important;
+        justify-content: center !important;
+        align-items: center !important;
+        height: 100% !important;
+        min-height: 0 !important;
+        overflow: hidden !important;
+      }
+      #mobileRightPadHeader,
+      #mobileImuCol,
+      #mobileSensorGaugeCard,
+      #mobileSimButtonsCard,
+      #mobileCombatLogCard {
+        display: none !important;
+      }
+      #mobileJoyWrap {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+        justify-content: center !important;
+        background: transparent !important;
+        border: none !important;
+        padding: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+      }
+      #virtualJoystickPad {
+        width: 6.25rem !important;
+        height: 6.25rem !important;
+      }
+      #virtualJoystickKnob {
+        width: 2.35rem !important;
+        height: 2.35rem !important;
+      }
+      /* 우측 스킬/공격 패드: 정확히 2열 x 3행 균등 분할 (minmax(0,1fr)로 3번째 줄 잘림 완전 차단) */
+      #mobileSkillBar {
+        grid-column: 2 !important;
+        grid-row: 2 !important;
+        min-height: 0 !important;
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        grid-template-rows: repeat(3, minmax(0, 1fr)) !important;
+        gap: 0.25rem !important;
+        padding: 0.28rem !important;
+        height: 100% !important;
+        overflow: hidden !important;
+      }
+      #mobileSkillBar > div {
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: stretch !important;
+        min-height: 0 !important;
+        overflow: hidden !important;
+        padding: 0 !important;
+        touch-action: none !important;
+      }
+      #mobileSkillBar > div > button:not(#btnQuickPotion) {
+        flex: 1 1 0% !important;
+        width: 100% !important;
+        height: 100% !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: center !important;
+        padding: 0.2rem 0.38rem !important;
+        touch-action: none !important;
+      }
+      #mobileSkillBar > div > button:active {
+        background-color: rgba(255, 255, 255, 0.12) !important;
+        transform: scale(0.97);
+      }
+      #mobileSkillBar .skill-hw-tag {
+        display: none !important;
+      }
+      #mobileSkillBar .skill-key-hint {
+        display: none !important;
+      }
+      #mobileSkillBar .skill-name-label {
+        font-size: 11px !important;
+        line-height: 1.15 !important;
+      }
+      #btnQuickPotion {
+        margin: 0 0.25rem 0.2rem 0.25rem !important;
+        width: calc(100% - 0.5rem) !important;
+        padding: 0.14rem 0.2rem !important;
+        font-size: 9.5px !important;
+        line-height: 1.1 !important;
+        touch-action: none !important;
+      }
+          /* 모든 모바일 모달 스크롤 영역 부드러운 세로 터치 스크롤 보장 */
+      #craftRecipesGrid,
+      #sailingDestinationsGrid,
+      #shopItemsGrid,
+      #questModalListContainer,
+      #viewInventory .overflow-y-auto,
+      #skillUpgradeModal .overflow-y-auto {
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-y !important;
+      }
+      #craftRecipesGrid *,
+      #sailingDestinationsGrid *,
+      #shopItemsGrid * {
+        touch-action: pan-y;
+      }
+    }
+
+/* 시작/상태창: 상단 헤더에서 인벤토리·퀘스트·스킬 버튼만 숨김 (파일 저장·불러오기는 왼쪽에 표시) */
+body.view-mode-start #btnOpenInventoryModal,
+body.view-mode-start #btnOpenQuestModal,
+body.view-mode-start #btnOpenSkillModal {
+  display: none !important;
+}
+
+/* 게임 플레이 화면: 상단 헤더에서 로고·게임 제목 및 파일 불러오기 버튼 숨김 */
+body.view-mode-game #headerBrandBox,
+body.view-mode-game #btnImportSaveHeader {
+  display: none !important;
+}
