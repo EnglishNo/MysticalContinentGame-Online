@@ -51,7 +51,7 @@ const MG_META = {
   snake:    { title: '🐍 보안 인증 : 뱀 게임', rule: '방향키(WASD) 또는 ESP32 조이스틱으로 과일 10개를 먹으세요! (후진·벽/몸 충돌 시 패배)', countdown: 3.0 },
   pencil:   { title: '✏️ 보안 인증 : 샤프심 빨리 누르기', rule: '10초 동안 Space 연타(또는 버튼 클릭 / ESP32 터치 연타)로 AI보다 길게 뽑으세요!', countdown: 3.0 },
   homerun:  { title: '⚾ 보안 인증 : 더 멀리 홈런', rule: '기회 3회! Space(또는 버튼/ESP32 터치)를 꾹 눌렀다가 게이지 최대치에서 떼어 AI를 이기세요!', countdown: 3.0 },
-  cocktail: { title: '🍸 보안 인증 : 칵테일 더 많이 흔들기', rule: '10초 동안 ← / → 키를 번갈아 빠르게 입력(또는 ESP32 흔들기)하여 AI보다 많이 흔드세요!', countdown: 3.0 },
+  cocktail: { title: '🍸 보안 인증 : 칵테일 더 많이 흔들기', rule: '10초 동안 ← / → 키를 번갈아 빠르게 입력(또는 ESP32 가속도 센서 흔들기)하여 AI보다 많이 흔드세요!', countdown: 3.0 },
   maze:     { title: '🧭 보안 인증 : 미로 탈출', rule: '60초 안에 방향키(WASD) 또는 ESP32 자이로 기울기로 구슬을 비상구(EXIT)까지 유도하세요!', countdown: 3.0 }
 };
 
@@ -61,13 +61,13 @@ function initMinigameData(type) {
     return { cols: 20, rows: 14, snake, dir: { x: 1, y: 0 }, nextDir: { x: 1, y: 0 }, fruit: { x: 15, y: 7 }, score: 0, goal: 10, stepAcc: 0 };
   }
   if (type === 'pencil') {
-    return { timeLeft: 10.0, playerScore: 0, aiScore: 0, aiRate: 4.8, prevTouch: false, prevEspTouch: false };
+    return { timeLeft: 10.0, playerScore: 0, aiScore: 0, aiRate: 4.8, prevTouch: false, prevEspTouch: false, espTouchNow: false, espWebSerialActive: false, tapFlash: 0 };
   }
   if (type === 'homerun') {
-    return { triesLeft: 3, holding: false, gauge: 0, gaugeDir: 1, bestPlayer: 0, aiBest: 118, lastHit: 0, ballAnim: 0, prevTouch: false, prevEspTouch: false };
+    return { triesLeft: 3, holding: false, gauge: 0, gaugeDir: 1, bestPlayer: 0, aiBest: 118, lastHit: 0, ballAnim: 0, prevTouch: false, prevEspTouch: false, espTouchNow: false, espWebSerialActive: false, gaugeHist: [] };
   }
   if (type === 'cocktail') {
-    return { timeLeft: 10.0, playerShakes: 0, aiShakes: 0, aiRate: 6.4, lastKey: null, shakeCool: 0, tilt: 0 };
+    return { timeLeft: 10.0, playerShakes: 0, aiShakes: 0, aiRate: 6.4, lastKey: null, shakeCool: 0, tilt: 0, lastAccelG: 1.0 };
   }
   if (type === 'maze') {
     // 15 x 10 고난도 절차적 미로 (Recursive Backtracker + 막다른 길 함정 4개)
@@ -141,7 +141,7 @@ function initMinigameData(type) {
     return {
       timeLeft: 60.0, startX, startY, bx: startX, by: startY,
       vx: 0, vy: 0, br: 8, exitX, exitY, exitR: 13,
-      walls, traps, trapFlash: 0, keys: {}
+      walls, traps, trapFlash: 0, keys: {}, tiltX: 0, tiltY: 0, espTiltActive: false
     };
   }
   return {};
@@ -178,8 +178,8 @@ function renderMinigameControlButtons() {
   if (mgState.phase === 'done') {
     row.innerHTML = mgState.won
       ? `<button id="btnMgDoneOk" class="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm">✅ 인증 완료 및 계속하기</button>`
-      : `<button id="btnMgRetry" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm">🔄 다시 도전</button>
-         <button id="btnMgGiveUp" class="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-extrabold text-sm">나가기</button>`;
+      : `<button id="btnMgRetry" type="button" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm">🔄 다시 도전 (X / F)</button>
+         <button id="btnMgGiveUp" type="button" class="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-extrabold text-sm">나가기</button>`;
     const okBtn = document.getElementById('btnMgDoneOk');
     if (okBtn) okBtn.addEventListener('click', () => closeMinigame(true));
     const reBtn = document.getElementById('btnMgRetry');
@@ -217,11 +217,21 @@ function registerCocktailKey(side) {
   }
 }
 
-function releaseHomerunSwing() {
+function releaseHomerunSwing(useTouchGrace = false) {
   if (!mgState.active || mgState.type !== 'homerun' || mgState.phase !== 'playing' || !mgState.data.holding) return;
   const d = mgState.data;
   d.holding = false;
-  const dist = Math.round(40 + d.gauge * 115);
+  let effectiveGauge = d.gauge;
+  if (useTouchGrace && Array.isArray(d.gaugeHist) && d.gaugeHist.length > 0) {
+    const nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    for (const h of d.gaugeHist) {
+      if ((nowMs - h.t) <= 110 && h.g > effectiveGauge) {
+        effectiveGauge = h.g;
+      }
+    }
+  }
+  d.gaugeHist = [];
+  const dist = Math.round(40 + effectiveGauge * 115);
   d.lastHit = dist;
   d.bestPlayer = Math.max(d.bestPlayer, dist);
   d.triesLeft -= 1;
@@ -312,9 +322,15 @@ function updateMinigameLogic(dt) {
       }
     }
   } else if (mgState.type === 'pencil') {
-    const touchNow = Boolean(sens.touchT0 || sens.touchT3);
-    if (touchNow && !d.prevTouch) d.playerScore += 1;
-    d.prevTouch = touchNow;
+    if (!d.espWebSerialActive) {
+      const touchNow = Boolean(sens.touchT0 || sens.touchT3 || sens.touch0Active || sens.touch3Active);
+      if (touchNow && !d.prevTouch) {
+        d.playerScore += 2;
+        d.tapFlash = 0.16;
+      }
+      d.prevTouch = touchNow;
+    }
+    if (d.tapFlash > 0) d.tapFlash = Math.max(0, d.tapFlash - dt);
     d.timeLeft = Math.max(0, d.timeLeft - dt);
     d.aiScore += d.aiRate * dt;
     if (d.timeLeft <= 0) {
@@ -322,15 +338,26 @@ function updateMinigameLogic(dt) {
       finishMinigame(pVal > aVal, pVal > aVal ? `🎉 승리! 플레이어 ${pVal}mm vs AI ${aVal}mm` : `💥 패배! 플레이어 ${pVal}mm vs AI ${aVal}mm`);
     }
   } else if (mgState.type === 'homerun') {
-    const touchNow = Boolean(sens.touchT0 || sens.touchT3);
-    if (touchNow && !d.prevTouch) d.holding = true;
-    if (!touchNow && d.prevTouch && d.holding) releaseHomerunSwing();
-    d.prevTouch = touchNow;
+    if (!d.espWebSerialActive) {
+      const touchNow = Boolean(sens.touchT0 || sens.touchT3 || sens.touch0Active || sens.touch3Active);
+      if (touchNow && !d.prevTouch) { d.holding = true; d.gaugeHist = []; }
+      if (!touchNow && d.prevTouch && d.holding) releaseHomerunSwing(true);
+      d.prevTouch = touchNow;
+    }
     if (d.holding) {
-      const spd = d.triesLeft === 3 ? 1.8 : (d.triesLeft === 2 ? 2.6 : 3.5);
+      const isEsp = Boolean(d.espWebSerialActive || (typeof window !== 'undefined' && (window.ESP32_USB_CONNECTED || window.ESP32_BLE_CONNECTED)));
+      const spd = isEsp
+        ? (d.triesLeft === 3 ? 1.25 : (d.triesLeft === 2 ? 1.75 : 2.25))
+        : (d.triesLeft === 3 ? 1.8 : (d.triesLeft === 2 ? 2.6 : 3.5));
       d.gauge += d.gaugeDir * spd * dt;
       if (d.gauge >= 1) { d.gauge = 1; d.gaugeDir = -1; }
       if (d.gauge <= 0) { d.gauge = 0; d.gaugeDir = 1; }
+      const nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      if (!Array.isArray(d.gaugeHist)) d.gaugeHist = [];
+      d.gaugeHist.push({ t: nowMs, g: d.gauge });
+      while (d.gaugeHist.length > 0 && (nowMs - d.gaugeHist[0].t) > 120) {
+        d.gaugeHist.shift();
+      }
     }
     if (d.ballAnim > 0) d.ballAnim = Math.max(0, d.ballAnim - dt * 1.4);
   } else if (mgState.type === 'cocktail') {
@@ -338,7 +365,8 @@ function updateMinigameLogic(dt) {
     d.aiShakes += d.aiRate * dt;
     d.tilt *= 0.85;
     if (d.shakeCool > 0) d.shakeCool -= dt;
-    if ((sens.accelG || 1.0) >= 1.45 && d.shakeCool <= 0) {
+    const sensAccel = Number(sens.accelG);
+    if (Number.isFinite(sensAccel) && Math.abs(sensAccel - 1.0) >= 0.45 && d.shakeCool <= 0) {
       d.playerShakes += 1;
       d.shakeCool = 0.09;
       d.tilt = (d.playerShakes % 2 === 0 ? 0.35 : -0.35);
@@ -350,8 +378,8 @@ function updateMinigameLogic(dt) {
   } else if (mgState.type === 'maze') {
     d.timeLeft = Math.max(0, d.timeLeft - dt);
     if (d.timeLeft <= 0) { finishMinigame(false, '⏰ 제한 시간 60초 초과! 미로 탈출 실패!'); return; }
-    let ax = (sens.roll || 0) * 18;
-    let ay = (sens.pitch || 0) * 18;
+    let ax = d.espTiltActive ? ((d.tiltX || 0) * 520) : ((sens.roll || 0) * 18);
+    let ay = d.espTiltActive ? ((d.tiltY || 0) * 520) : ((sens.pitch || 0) * 18);
     if (d.keys['ArrowLeft'] || d.keys['a'] || d.keys['A']) ax -= 520;
     if (d.keys['ArrowRight'] || d.keys['d'] || d.keys['D']) ax += 520;
     if (d.keys['ArrowUp'] || d.keys['w'] || d.keys['W']) ay -= 520;
@@ -410,6 +438,10 @@ function renderMinigameCanvas() {
     c.fillStyle = '#fca5a5'; c.fillRect(404, 290 - aLen, 12, aLen);
     c.fillStyle = '#fff'; c.font = 'bold 14px sans-serif';
     c.fillText('플레이어', 162, 355); c.fillText('AI (보통)', 382, 355);
+    if (d.espTouchNow || d.tapFlash > 0) {
+      c.fillStyle = '#38bdf8'; c.font = 'bold 15px sans-serif';
+      c.fillText('👆 터치 인식!', 148, 42);
+    }
   } else if (mgState.type === 'homerun') {
     if (hud) hud.textContent = `⚾ 남은 기회: ${d.triesLeft}회  |  내 최고: ${d.bestPlayer}m  vs  AI 기록: ${d.aiBest}m`;
     c.fillStyle = '#14532d'; c.fillRect(0, 260, W, 160);
@@ -422,6 +454,8 @@ function renderMinigameCanvas() {
       c.fillStyle = '#fde047'; c.font = 'bold 28px sans-serif';
       c.fillText(`최근 비거리: ${d.lastHit}m`, 185, 160);
     }
+    c.fillStyle = d.holding ? '#4ade80' : '#94a3b8'; c.font = 'bold 14px sans-serif';
+    c.fillText(d.holding ? '👆 터치 홀드 중 — 최대치에서 떼세요!' : '👆 터치 센서를 꾹 눌러 파워를 모으세요', 155, 292);
   } else if (mgState.type === 'cocktail') {
     if (hud) hud.textContent = `⏱️ 남은 시간: ${d.timeLeft.toFixed(1)}초  |  내 흔들기: ${d.playerShakes}회  vs  AI: ${Math.round(d.aiShakes)}회`;
     c.save(); c.translate(200, 220); c.rotate(d.tilt);
@@ -467,6 +501,11 @@ function renderMinigameCanvas() {
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('keydown', (e) => {
     if (!mgState.active) return;
+    if (mgState.phase === 'done' && !mgState.won && !e.repeat && (e.key === 'f' || e.key === 'F' || e.key === 'Enter')) {
+      e.preventDefault();
+      restartMinigameAfterDone();
+      return;
+    }
     const d = mgState.data;
     if (mgState.type === 'snake' && mgState.phase === 'playing') {
       if ((e.key === 'ArrowUp' || e.key === 'w') && d.dir.y !== 1) { d.nextDir = { x: 0, y: -1 }; e.preventDefault(); }
@@ -500,7 +539,30 @@ function isMinigameActive() {
   return Boolean(mgState && mgState.active);
 }
 
-function handleMinigameEsp32Input(d, moveX, moveY, btnA, btnAEdge, btnBEdge, touchActive = false, touchEdge = false) {
+function isMinigameDone() {
+  return Boolean(mgState && mgState.active && mgState.phase === 'done');
+}
+
+function restartMinigameAfterDone() {
+  if (!mgState || !mgState.active || mgState.phase !== 'done' || mgState.won) return false;
+  launchMinigame(mgState.type, mgState.onFinish);
+  return true;
+}
+
+function extractEsp32AccelG(d) {
+  if (!d || typeof d !== 'object') return null;
+  const rawAccel = Number(d.accel !== undefined ? d.accel : d.accelG);
+  if (Number.isFinite(rawAccel)) return rawAccel;
+  if (d.ax !== undefined || d.ay !== undefined || d.az !== undefined) {
+    const ax = Number(d.ax) || 0;
+    const ay = Number(d.ay) || 0;
+    const az = Number(d.az) || 0;
+    return Math.hypot(ax, ay, az);
+  }
+  return null;
+}
+
+function handleMinigameEsp32Input(d, moveX, moveY, btnA, btnAEdge, btnBEdge, touchActive = false, touchEdge = false, btnXEdge = false) {
   if (!mgState.active) return;
   if (btnBEdge) {
     closeMinigame(false);
@@ -508,6 +570,10 @@ function handleMinigameEsp32Input(d, moveX, moveY, btnA, btnAEdge, btnBEdge, tou
   }
   const data = mgState.data;
   if (mgState.phase === 'done') {
+    if (btnXEdge && !mgState.won) {
+      launchMinigame(mgState.type, mgState.onFinish);
+      return;
+    }
     if (btnAEdge || touchEdge) closeMinigame(mgState.won);
     return;
   }
@@ -522,26 +588,69 @@ function handleMinigameEsp32Input(d, moveX, moveY, btnA, btnAEdge, btnBEdge, tou
       else if (moveY > 0 && data.dir.y !== -1) data.nextDir = { x: 0, y: 1 };
     }
   } else if (mgState.type === 'pencil') {
-    // 터치 센서(파이어볼/아케인 노바) 연타 전용
-    if (touchEdge) data.playerScore += 1;
-    data.prevEspTouch = Boolean(touchActive);
-  } else if (mgState.type === 'homerun') {
-    // 터치 센서(파이어볼/아케인 노바) 홀드 & 릴리즈 전용 (에지 감지로 키보드/마우스 입력 간섭 방지)
+    // 터치 센서 연타 전용 (정전식 터치 센서 복귀 지연을 보정해 1회 터치당 +2mm 즉시 반영)
+    data.espWebSerialActive = true;
     const tNow = Boolean(touchActive);
-    if (tNow && !data.prevEspTouch) data.holding = true;
-    if (!tNow && data.prevEspTouch && data.holding) releaseHomerunSwing();
+    data.espTouchNow = tNow;
+    if (touchEdge || (tNow && !data.prevEspTouch)) {
+      data.playerScore += 2;
+      data.tapFlash = 0.16;
+    }
+    data.prevEspTouch = tNow;
+  } else if (mgState.type === 'homerun') {
+    // 터치 센서 홀드 & 릴리즈 전용 (즉시 반응 + 릴리즈 지연 보정)
+    data.espWebSerialActive = true;
+    const tNow = Boolean(touchActive);
+    data.espTouchNow = tNow;
+    if (tNow && !data.prevEspTouch) {
+      data.holding = true;
+      data.gaugeHist = [];
+    }
+    if (!tNow && data.prevEspTouch && data.holding) {
+      releaseHomerunSwing(true);
+    }
     data.prevEspTouch = tNow;
   } else if (mgState.type === 'cocktail') {
-    const ax = Number(d && (d.ax !== undefined ? d.ax : moveX)) || 0;
-    if (ax < -0.5) registerCocktailKey('L');
-    else if (ax > 0.5) registerCocktailKey('R');
-    else if (btnAEdge) registerCocktailKey(data.lastKey === 'L' ? 'R' : 'L');
+    // ESP32 가속도 센서(MPU-6050) 흔들림 감지 전용 (조이스틱 좌우 이동 미사용)
+    const accelG = extractEsp32AccelG(d);
+    if (accelG !== null) {
+      if (typeof state !== 'undefined' && state.sensor) {
+        state.sensor.accelG = accelG;
+      }
+      const prevG = Number.isFinite(data.lastAccelG) ? data.lastAccelG : 1.0;
+      const deltaG = Math.abs(accelG - prevG);
+      data.lastAccelG = accelG;
+      if ((Math.abs(accelG - 1.0) >= 0.45 || deltaG >= 0.55) && data.shakeCool <= 0) {
+        data.playerShakes += 1;
+        data.shakeCool = 0.09;
+        data.tilt = (data.playerShakes % 2 === 0 ? 0.35 : -0.35);
+      }
+    }
   } else if (mgState.type === 'maze') {
-    const gx = Number(d && d.gx !== undefined ? d.gx : moveX) || 0;
-    const gy = Number(d && d.gy !== undefined ? d.gy : moveY) || 0;
-    data.keys.ArrowLeft = gx < -0.35;
-    data.keys.ArrowRight = gx > 0.35;
-    data.keys.ArrowUp = gy < -0.35;
-    data.keys.ArrowDown = gy > 0.35;
+    // ESP32 자이로/기울기 센서 전용 (조이스틱 이동 미사용)
+    let tx = 0;
+    let ty = 0;
+    if (d && (d.roll !== undefined || d.pitch !== undefined)) {
+      const roll = Number(d.roll) || 0;
+      const pitch = Number(d.pitch) || 0;
+      tx = Math.max(-1, Math.min(1, roll / 30));
+      ty = Math.max(-1, Math.min(1, pitch / 30));
+      if (typeof state !== 'undefined' && state.sensor) {
+        state.sensor.roll = roll;
+        state.sensor.pitch = pitch;
+      }
+    } else if (d && (d.gx !== undefined || d.gy !== undefined)) {
+      const rawGx = Number(d.gx) || 0;
+      const rawGy = Number(d.gy) || 0;
+      const scale = (Math.abs(rawGx) > 2 || Math.abs(rawGy) > 2) ? 35 : 1;
+      tx = Math.max(-1, Math.min(1, rawGx / scale));
+      ty = Math.max(-1, Math.min(1, rawGy / scale));
+    } else if (d && (d.ax !== undefined || d.ay !== undefined)) {
+      tx = Math.max(-1, Math.min(1, Number(d.ax) || 0));
+      ty = Math.max(-1, Math.min(1, Number(d.ay) || 0));
+    }
+    data.espTiltActive = true;
+    data.tiltX = Math.abs(tx) >= 0.12 ? tx : 0;
+    data.tiltY = Math.abs(ty) >= 0.12 ? ty : 0;
   }
 }

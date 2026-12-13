@@ -46,6 +46,7 @@
   let touchActiveFrames = 0;
   let touchPressed = false;
   let prevMinigameTouch = false;
+  let prevMinigameDone = false;
   let touchDownAt = 0;
   let touchLongFired = false;
   let lastTouchFireMs = 0;
@@ -402,8 +403,8 @@
       vMouse.y = Math.max(8, Math.min(window.innerHeight - 8, vMouse.y + normY * vMouse.speedPxPerSec * dt));
       cur.style.left = `${Math.round(vMouse.x)}px`;
       cur.style.top = `${Math.round(vMouse.y)}px`;
+      updateVirtualHover();
     }
-    updateVirtualHover();
   }
 
   function isElementScrollable(el) {
@@ -799,6 +800,7 @@
     touchActiveFrames = 0;
     touchPressed = false;
     prevMinigameTouch = false;
+    prevMinigameDone = false;
     touchDownAt = 0;
     touchLongFired = false;
     lastTouchFireMs = 0;
@@ -1005,14 +1007,63 @@
     if (typeof isMinigameActive === 'function' && isMinigameActive() && typeof handleMinigameEsp32Input === 'function') {
       const bA = Number(d.a) ? 1 : 0;
       const bB = Number(d.b) ? 1 : 0;
-      const calibratedTouch = readCalibratedTouchActive(d.t);
+      const bX = Number(d.x) ? 1 : 0;
+      const rawTouchField = (d.t !== undefined ? d.t : (d.touch !== undefined ? d.touch : (d.t0 !== undefined ? d.t0 : d.t3)));
+      const calibratedTouch = readCalibratedTouchActive(rawTouchField);
       const touchNow = calibratedTouch === true;
       const touchEdge = touchNow && !prevMinigameTouch;
-      handleMinigameEsp32Input(d, moveX, moveY, bA, bA === 1 && prev.a === 0, bB === 1 && prev.b === 0, touchNow, touchEdge);
-      prev.a = bA; prev.b = bB; prevMinigameTouch = touchNow;
+      const bAEdge = bA === 1 && prev.a === 0;
+      const bBEdge = bB === 1 && prev.b === 0;
+      const bXEdge = bX === 1 && prev.x === 0;
+
+      // 미니게임 진행 중에는 가상 마우스 숨김, 종료(결과/다시하기 선택) 후부터 표시 및 클릭 지원
+      const mgDone = (typeof isMinigameDone === 'function') ? isMinigameDone() : false;
+      let clickedUi = false;
+      if (mgDone) {
+        setVirtualCursorVisible(true);
+        if (!prevMinigameDone) {
+          const focusBtn = document.getElementById('btnMgRetry') || document.getElementById('btnMgDoneOk');
+          if (focusBtn) centerVirtualCursorOn(focusBtn);
+        }
+        moveVirtualCursor(moveX, moveY, now);
+        if (bAEdge) {
+          clickedUi = clickAtVirtualCursor();
+        }
+      } else {
+        setVirtualCursorVisible(false);
+      }
+      prevMinigameDone = mgDone;
+
+      // 터치·가속도·자이로 입력을 DOM 갱신보다 먼저 즉시 미니게임에 전달
+      if (isMinigameActive()) {
+        handleMinigameEsp32Input(d, moveX, moveY, bA, bAEdge && !clickedUi, bBEdge, touchNow, touchEdge, bXEdge);
+      }
+
+      // 가속도·자이로·터치 텔레메트리 반영
+      const gyroVal = Number(d.gyro || 0);
+      const rawAccelVal = Number(d.accel !== undefined ? d.accel : d.accelG);
+      const accelVal = Number.isFinite(rawAccelVal) ? rawAccelVal : 1.0;
+      if (typeof state !== 'undefined' && state.sensor) {
+        if (Number.isFinite(gyroVal)) state.sensor.gyroDeg = gyroVal;
+        state.sensor.accelG = accelVal;
+        state.sensor.touch0Active = touchNow;
+      }
+      const gvEl = document.getElementById('teleGyroVal');
+      const avEl = document.getElementById('teleAccelVal');
+      if (gvEl && Number.isFinite(gyroVal)) gvEl.textContent = `${gyroVal.toFixed(1)} °/s`;
+      if (avEl) avEl.textContent = `${accelVal.toFixed(2)} G`;
+
+      prev.a = bA;
+      prev.b = bB;
+      prev.x = bX;
+      prev.y = Number(d.y) ? 1 : 0;
+      prev.lsw = Number(d.lsw) ? 1 : 0;
+      prev.rsw = Number(d.rsw) ? 1 : 0;
+      prevMinigameTouch = touchNow;
       return;
     }
     prevMinigameTouch = false;
+    prevMinigameDone = false;
 
     if (isUiCursorMode) {
       setVirtualCursorVisible(true);

@@ -286,6 +286,7 @@ function getZoneLockReason(targetZoneId, portal = null) {
 // 2. 센서/키보드 전투 액션 및 장비 세트·고유 효과 발동
 // ============================================================================
 function triggerSensorAction(actionKey, sourceLabel) {
+  if (actionKey === 'interact' && typeof restartMinigameAfterDone === 'function' && restartMinigameAfterDone()) return;
   if (typeof isRpiBackendDriving === 'function' && isRpiBackendDriving()) {
     if (!isGameViewVisible() || state.gameOver || state.isModalOpen || state.isEsp32QuickMenuOpen) return;
     if (state.isTalkingToNpc) {
